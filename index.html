@@ -110,6 +110,20 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 .empty-state{text-align:center;padding:44px 18px;color:var(--muted)}
 .empty-state-icon{font-size:44px;margin-bottom:10px}
 .empty-state strong{color:var(--red)}
+
+/* إشعار الطلب الجاهز */
+.ready-toast{
+  position:fixed; top:18px; left:50%; transform:translateX(-50%);
+  background:var(--green); color:var(--white);
+  padding:16px 22px; border-radius:10px;
+  border:2.5px solid var(--ink); box-shadow:5px 5px 0 var(--ink);
+  font-family:'Cairo',sans-serif; font-weight:800; font-size:16px;
+  z-index:9999; text-align:center; width:max-content; max-width:92vw;
+  animation:toastDrop .3s ease;
+}
+.ready-toast small{display:block;font-weight:600;font-size:13px;opacity:.95;margin-top:4px}
+@keyframes toastDrop{from{opacity:0;transform:translateX(-50%) translateY(-18px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+
 footer{margin-top:56px;border-top:3px solid var(--ink);background:var(--ink);color:var(--paper);padding:26px 0;text-align:center;font-size:14px;font-weight:700}
 footer .brand{font-family:'Archivo Black',sans-serif;letter-spacing:1px;color:#F4E9D8}
 footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin-top:4px}
@@ -176,7 +190,7 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
+const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
 
 const STATUS_LABELS = {
@@ -192,15 +206,20 @@ const btn = document.getElementById('trackBtn');
 const btnText = document.getElementById('trackBtnText');
 const resultContainer = document.getElementById('resultContainer');
 
+let trackedOrderNumber = null;   // الرقم الذي يتتبعه الزبون حالياً
+let lastNotifiedOrderId = null;  // لمنع تكرار الإشعار لنفس الطلب
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const orderNumber = input.value.trim();
   if (!orderNumber) return;
+
+  trackedOrderNumber = orderNumber;
   btn.disabled = true;
   btnText.textContent = 'جارٍ البحث...';
   resultContainer.innerHTML = '';
+
   try {
-    // يجلب أحدث طلب بهذا الرقم (عشان لو تكرر الرقم بعد التسليم)
     const { data, error } = await supabaseClient
       .from(TABLE_NAME)
       .select('*')
@@ -214,20 +233,7 @@ form.addEventListener('submit', async (e) => {
     if (!data){
       resultContainer.innerHTML = `<div class="result-card"><div class="empty-state"><div class="empty-state-icon">🍕</div><p>لم يتم العثور على طلب برقم <strong>${escapeHtml(orderNumber)}</strong></p></div></div>`;
     } else {
-      const statusLabel = STATUS_LABELS[data.status] || data.status;
-      let statusClass = 'status-preparing';
-      if (data.status === 'ready') statusClass = 'status-ready';
-      if (data.status === 'delivered') statusClass = 'status-delivered';
-
-      resultContainer.innerHTML = `
-        <div class="result-card">
-          <div class="result-header">
-            <div class="order-num">طلب #${escapeHtml(String(data.order_number))}</div>
-            <span class="status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>
-          </div>
-          <span class="items-label">تفاصيل الطلب</span>
-          <div class="items-box">${escapeHtml(data.items || 'لا توجد تفاصيل')}</div>
-        </div>`;
+      renderOrderResult(data);
     }
   } catch(err){
     resultContainer.innerHTML = `<div class="result-card"><div class="alert alert-error">❌ ${escapeHtml(err.message)}</div></div>`;
@@ -236,6 +242,85 @@ form.addEventListener('submit', async (e) => {
     btnText.textContent = 'تتبع الطلب';
   }
 });
+
+function renderOrderResult(data){
+  const statusLabel = STATUS_LABELS[data.status] || data.status;
+  let statusClass = 'status-preparing';
+  if (data.status === 'ready') statusClass = 'status-ready';
+  if (data.status === 'delivered') statusClass = 'status-delivered';
+
+  resultContainer.innerHTML = `
+    <div class="result-card">
+      <div class="result-header">
+        <div class="order-num">طلب #${escapeHtml(String(data.order_number))}</div>
+        <span class="status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>
+      </div>
+      <span class="items-label">تفاصيل الطلب</span>
+      <div class="items-box">${escapeHtml(data.items || 'لا توجد تفاصيل')}</div>
+    </div>`;
+}
+
+/* ====== الاستماع اللحظي للتغييرات من Supabase ====== */
+supabaseClient
+  .channel('customer-orders-realtime')
+  .on(
+    'postgres_changes',
+    { event: 'UPDATE', schema: 'public', table: TABLE_NAME },
+    (payload) => {
+      const updated = payload.new;
+      if (!trackedOrderNumber) return;
+      if (String(updated.order_number) !== String(trackedOrderNumber)) return;
+
+      // تحديث البطاقة المعروضة فوراً بدون تحديث الصفحة
+      renderOrderResult(updated);
+
+      // إشعار + صوت لما يصير الطلب جاهز
+      if (updated.status === 'ready' && lastNotifiedOrderId !== updated.id){
+        lastNotifiedOrderId = updated.id;
+        showReadyToast(updated);
+        playReadySound();
+      }
+    }
+  )
+  .subscribe();
+
+function showReadyToast(order){
+  const toast = document.createElement('div');
+  toast.className = 'ready-toast';
+  toast.innerHTML = `
+    ✅ طلبك #${escapeHtml(String(order.order_number))} جاهز للاستلام!
+    <small>يرجى التوجه إلى الكاشير</small>
+  `;
+  document.body.appendChild(toast);
+
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity .4s';
+    setTimeout(() => toast.remove(), 400);
+  }, 7000);
+}
+
+function playReadySound(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const beep = (freq, start, duration) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + duration);
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + start + duration + 0.02);
+    };
+    beep(880, 0, 0.18);
+    beep(1175, 0.22, 0.25);
+  } catch(e) { /* الصوت غير مدعوم */ }
+}
+
 function escapeHtml(str){const div=document.createElement('div');div.textContent=str;return div.innerHTML;}
 </script>
 </body>
