@@ -110,8 +110,6 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 .empty-state{text-align:center;padding:44px 18px;color:var(--muted)}
 .empty-state-icon{font-size:44px;margin-bottom:10px}
 .empty-state strong{color:var(--red)}
-
-/* إشعار الطلب الجاهز */
 .ready-toast{
   position:fixed; top:18px; left:50%; transform:translateX(-50%);
   background:var(--green); color:var(--white);
@@ -123,6 +121,20 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 }
 .ready-toast small{display:block;font-weight:600;font-size:13px;opacity:.95;margin-top:4px}
 @keyframes toastDrop{from{opacity:0;transform:translateX(-50%) translateY(-18px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+
+/* نافذة إصلاح المفتاح */
+.key-fixer{
+  position:fixed; inset:0; background:rgba(20,38,30,.75);
+  display:flex; align-items:center; justify-content:center; z-index:10000; padding:18px;
+}
+.key-fixer-card{
+  background:var(--card); border:2.5px solid var(--ink); border-radius:10px;
+  box-shadow:6px 6px 0 var(--red); padding:24px; max-width:480px; width:100%;
+}
+.key-fixer-card h3{font-family:'Lalezar',sans-serif;font-size:24px;color:var(--red);margin-bottom:10px}
+.key-fixer-card p{font-size:14px;font-weight:600;color:var(--muted);margin-bottom:14px}
+.key-fixer-card ol{font-size:13px;font-weight:600;margin-bottom:14px;padding-right:18px;color:var(--ink)}
+.key-fixer-card li{margin-bottom:4px}
 
 footer{margin-top:56px;border-top:3px solid var(--ink);background:var(--ink);color:var(--paper);padding:26px 0;text-align:center;font-size:14px;font-weight:700}
 footer .brand{font-family:'Archivo Black',sans-serif;letter-spacing:1px;color:#F4E9D8}
@@ -189,16 +201,24 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliJG9Q_Lt5WDwMO';
+/* ═══════════════════════════════════════════════════
+   الإعدادات - يمكنك لصق مفتاح anon (eyJ...) هنا مباشرة
+   ═══════════════════════════════════════════════════ */
+const DEFAULT_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
+const DEFAULT_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
+
+/* يقرأ المفتاح المحفوظ محلياً إن وجد */
+let SUPABASE_URL = localStorage.getItem('afro_sb_url') || DEFAULT_URL;
+let SUPABASE_ANON_KEY = localStorage.getItem('afro_sb_key') || DEFAULT_KEY;
 
 const STATUS_LABELS = {
   'preparing': 'قيد التحضير',
   'ready': 'جاهز للاستلام',
   'delivered': 'تم التسليم'
 };
-const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const form = document.getElementById('trackForm');
 const input = document.getElementById('orderNumber');
@@ -206,8 +226,72 @@ const btn = document.getElementById('trackBtn');
 const btnText = document.getElementById('trackBtnText');
 const resultContainer = document.getElementById('resultContainer');
 
-let trackedOrderNumber = null;   // الرقم الذي يتتبعه الزبون حالياً
-let lastNotifiedOrderId = null;  // لمنع تكرار الإشعار لنفس الطلب
+let trackedOrderNumber = null;
+let lastNotifiedOrderId = null;
+let realtimeChannel = null;
+
+function isInvalidKeyError(err){
+  const msg = (err && (err.message || err.error_description || String(err))) || '';
+  return msg.includes('Invalid API key') || msg.includes('No API key') || msg.includes('401') || msg.includes('Unauthorized');
+}
+
+function showKeyFixer(){
+  if (document.getElementById('keyFixer')) return;
+  const box = document.createElement('div');
+  box.id = 'keyFixer';
+  box.className = 'key-fixer';
+  box.innerHTML = `
+    <div class="key-fixer-card">
+      <h3>⚠️ إصلاح مفتاح الاتصال</h3>
+      <p>Supabase رفضت المفتاح الحالي (<strong>Invalid API key</strong>).</p>
+      <ol>
+        <li>ادخل Supabase ← <strong>Project Settings</strong> ← <strong>API Keys</strong></li>
+        <li>انسخ مفتاح <strong>anon public</strong> الذي يبدأ بـ <code>eyJ...</code></li>
+        <li>تأكد أيضاً من <strong>Integrations → Data API</strong> أن Enable Data API مفعّل ومضغوط Save</li>
+      </ol>
+      <div class="form-group">
+        <label for="fixerKey">الصق مفتاح anon هنا:</label>
+        <input type="text" id="fixerKey" placeholder="eyJhbGciOi..." autocomplete="off">
+      </div>
+      <button type="button" class="btn btn-primary" id="fixerSave">حفظ وتجربة</button>
+    </div>`;
+  document.body.appendChild(box);
+
+  document.getElementById('fixerSave').addEventListener('click', () => {
+    const val = document.getElementById('fixerKey').value.trim();
+    if (!val.startsWith('eyJ')){
+      alert('المفتاح لازم يبدأ بـ eyJ...');
+      return;
+    }
+    localStorage.setItem('afro_sb_url', DEFAULT_URL);
+    localStorage.setItem('afro_sb_key', val);
+    location.reload();
+  });
+}
+
+function setupRealtime(){
+  if (realtimeChannel) return;
+  realtimeChannel = supabaseClient
+    .channel('customer-orders-realtime')
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: TABLE_NAME },
+      (payload) => {
+        const updated = payload.new;
+        if (!trackedOrderNumber) return;
+        if (String(updated.order_number) !== String(trackedOrderNumber)) return;
+
+        renderOrderResult(updated);
+
+        if (updated.status === 'ready' && lastNotifiedOrderId !== updated.id){
+          lastNotifiedOrderId = updated.id;
+          showReadyToast(updated);
+          playReadySound();
+        }
+      }
+    )
+    .subscribe();
+}
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -236,7 +320,10 @@ form.addEventListener('submit', async (e) => {
       renderOrderResult(data);
     }
   } catch(err){
-    resultContainer.innerHTML = `<div class="result-card"><div class="alert alert-error">❌ ${escapeHtml(err.message)}</div></div>`;
+    if (isInvalidKeyError(err)){
+      showKeyFixer();
+    }
+    resultContainer.innerHTML = `<div class="result-card"><div class="alert alert-error">❌ ${escapeHtml(err.message || 'خطأ في الاتصال')}</div></div>`;
   } finally {
     btn.disabled = false;
     btnText.textContent = 'تتبع الطلب';
@@ -260,30 +347,6 @@ function renderOrderResult(data){
     </div>`;
 }
 
-/* ====== الاستماع اللحظي للتغييرات من Supabase ====== */
-supabaseClient
-  .channel('customer-orders-realtime')
-  .on(
-    'postgres_changes',
-    { event: 'UPDATE', schema: 'public', table: TABLE_NAME },
-    (payload) => {
-      const updated = payload.new;
-      if (!trackedOrderNumber) return;
-      if (String(updated.order_number) !== String(trackedOrderNumber)) return;
-
-      // تحديث البطاقة المعروضة فوراً بدون تحديث الصفحة
-      renderOrderResult(updated);
-
-      // إشعار + صوت لما يصير الطلب جاهز
-      if (updated.status === 'ready' && lastNotifiedOrderId !== updated.id){
-        lastNotifiedOrderId = updated.id;
-        showReadyToast(updated);
-        playReadySound();
-      }
-    }
-  )
-  .subscribe();
-
 function showReadyToast(order){
   const toast = document.createElement('div');
   toast.className = 'ready-toast';
@@ -292,7 +355,6 @@ function showReadyToast(order){
     <small>يرجى التوجه إلى الكاشير</small>
   `;
   document.body.appendChild(toast);
-
   setTimeout(() => {
     toast.style.opacity = '0';
     toast.style.transition = 'opacity .4s';
@@ -318,10 +380,21 @@ function playReadySound(){
     };
     beep(880, 0, 0.18);
     beep(1175, 0.22, 0.25);
-  } catch(e) { /* الصوت غير مدعوم */ }
+  } catch(e) {}
 }
 
 function escapeHtml(str){const div=document.createElement('div');div.textContent=str;return div.innerHTML;}
+
+/* تحقق أولي من الاتصال */
+(async () => {
+  try {
+    const { error } = await supabaseClient.from(TABLE_NAME).select('id').limit(1);
+    if (error && isInvalidKeyError(error)) showKeyFixer();
+    else setupRealtime();
+  } catch(e){
+    if (isInvalidKeyError(e)) showKeyFixer();
+  }
+})();
 </script>
 </body>
 </html>
