@@ -26,7 +26,7 @@ body{
 }
 .container{max-width:760px;margin:0 auto;padding:0 18px}
 header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z-index:100;background:rgba(244,233,216,.92);backdrop-filter:blur(8px)}
-.header-inner{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.header-inner{display:flex;align-items:center;justify-content:center;gap:12px}
 .logo-wrap{
   display:flex;align-items:center;gap:10px;background:var(--ink);
   border:2.5px solid var(--ink);box-shadow:5px 5px 0 var(--red);
@@ -44,12 +44,6 @@ header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z
   line-height:.95;color:var(--white);letter-spacing:.3px;text-align:left;
 }
 .logo-fallback-text span{display:block}
-.nav-link{
-  font-family:'Lalezar',sans-serif;font-size:16px;color:var(--white);
-  background:var(--green);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);
-  padding:8px 16px;border-radius:6px;text-decoration:none;transition:transform .15s;white-space:nowrap;
-}
-.nav-link:hover{transform:translate(-2px,-2px);background:var(--green-dark)}
 .hero{padding:46px 0 26px;text-align:center;position:relative}
 .hero-sticker{
   display:inline-block;font-family:'Lalezar',sans-serif;font-size:clamp(34px,7vw,54px);
@@ -73,7 +67,7 @@ header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z
 }
 .form-group{margin-bottom:16px}
 label{display:block;font-size:14px;font-weight:800;margin-bottom:7px;color:var(--ink)}
-input,textarea{
+input{
   width:100%;padding:13px 15px;background:var(--white);border:2px solid var(--ink);
   border-radius:6px;color:var(--ink);font-family:inherit;font-size:16px;font-weight:600;
 }
@@ -105,6 +99,7 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 .status-badge::before{content:'';width:9px;height:9px;border-radius:50%;background:currentColor}
 .status-preparing{background:var(--orange);color:var(--white)}
 .status-ready{background:var(--green);color:var(--white)}
+.status-delivered{background:var(--ink);color:var(--white)}
 .items-label{display:block;font-size:13px;font-weight:800;color:var(--muted);margin-bottom:6px}
 .items-box{
   background:var(--white);border:2px solid var(--ink);border-radius:6px;
@@ -112,7 +107,6 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 }
 .alert{padding:14px 16px;border-radius:8px;margin-bottom:20px;font-size:14px;font-weight:700;border:2px solid var(--ink);box-shadow:4px 4px 0 rgba(20,38,30,.18)}
 .alert-error{background:#FCE4E4;color:var(--red-dark);border-color:var(--red-dark)}
-.alert-warning{background:#FFF3D6;color:#7A4B00;border-color:#B36B00}
 .empty-state{text-align:center;padding:44px 18px;color:var(--muted)}
 .empty-state-icon{font-size:44px;margin-bottom:10px}
 .empty-state strong{color:var(--red)}
@@ -123,7 +117,7 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
   .hero{padding:34px 0 20px}.card,.result-card{padding:20px}
   .logo-img{max-height:40px}.logo-wrap{padding:7px 10px}
   .logo-fallback-text{font-size:14px}.logo-slice{width:30px;height:36px}
-  .nav-link{font-size:14px;padding:7px 12px}.order-num{font-size:23px}
+  .order-num{font-size:23px}
 }
 </style>
 </head>
@@ -185,7 +179,11 @@ const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
 
-const STATUS_LABELS = { 'preparing': 'قيد التحضير', 'ready': 'جاهز للاستلام' };
+const STATUS_LABELS = {
+  'preparing': 'قيد التحضير',
+  'ready': 'جاهز للاستلام',
+  'delivered': 'تم التسليم'
+};
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const form = document.getElementById('trackForm');
@@ -202,14 +200,25 @@ form.addEventListener('submit', async (e) => {
   btnText.textContent = 'جارٍ البحث...';
   resultContainer.innerHTML = '';
   try {
+    // يجلب أحدث طلب بهذا الرقم (عشان لو تكرر الرقم بعد التسليم)
     const { data, error } = await supabaseClient
-      .from(TABLE_NAME).select('*').eq('order_number', orderNumber).maybeSingle();
+      .from(TABLE_NAME)
+      .select('*')
+      .eq('order_number', orderNumber)
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
     if (error) throw error;
+
     if (!data){
       resultContainer.innerHTML = `<div class="result-card"><div class="empty-state"><div class="empty-state-icon">🍕</div><p>لم يتم العثور على طلب برقم <strong>${escapeHtml(orderNumber)}</strong></p></div></div>`;
     } else {
       const statusLabel = STATUS_LABELS[data.status] || data.status;
-      const statusClass = data.status === 'ready' ? 'status-ready' : 'status-preparing';
+      let statusClass = 'status-preparing';
+      if (data.status === 'ready') statusClass = 'status-ready';
+      if (data.status === 'delivered') statusClass = 'status-delivered';
+
       resultContainer.innerHTML = `
         <div class="result-card">
           <div class="result-header">
