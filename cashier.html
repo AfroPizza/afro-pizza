@@ -47,9 +47,25 @@ header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z
 .nav-link{
   font-family:'Lalezar',sans-serif;font-size:16px;color:var(--white);
   background:var(--ink);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--green);
-  padding:8px 16px;border-radius:6px;text-decoration:none;transition:transform .15s;white-space:nowrap;
+  padding:8px 16px;border-radius:6px;text-decoration:none;cursor:pointer;
+  transition:transform .15s;white-space:nowrap;
 }
 .nav-link:hover{transform:translate(-2px,-2px);box-shadow:5px 5px 0 var(--green)}
+
+/* شاشة القفل */
+.lock-screen{min-height:70vh;display:flex;align-items:center;justify-content:center;padding:24px 0}
+.lock-card{
+  width:100%;max-width:420px;background:var(--card);border:2.5px solid var(--ink);
+  border-radius:10px;box-shadow:6px 6px 0 var(--red);padding:28px;text-align:center;
+}
+.lock-icon{font-size:46px;margin-bottom:8px}
+.lock-card h2{font-family:'Lalezar',sans-serif;font-size:32px;color:var(--red);margin-bottom:6px}
+.lock-card p{color:var(--muted);font-size:14px;font-weight:600;margin-bottom:18px}
+.lock-error{
+  background:#FCE4E4;color:var(--red-dark);border:2px solid var(--red-dark);
+  padding:10px;border-radius:6px;font-weight:800;margin-bottom:14px;font-size:14px;
+}
+
 .page-title{padding:38px 0 18px;text-align:center}
 .page-title h1{
   display:inline-block;font-family:'Lalezar',sans-serif;font-size:clamp(30px,6vw,46px);
@@ -76,9 +92,12 @@ textarea{resize:vertical;min-height:100px}
 .btn-primary{background:var(--red);color:var(--white);box-shadow:4px 4px 0 var(--ink)}
 .btn-primary:hover:not(:disabled){background:var(--red-dark);transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
 .btn-primary:disabled{opacity:.65;cursor:not-allowed}
-.btn-secondary{background:var(--white);color:var(--ink);border:2.5px solid var(--ink);box-shadow:4px 4px 0 var(--green);font-size:17px}
-.btn-secondary:hover:not(:disabled){background:var(--green);color:var(--white);transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
-.btn-secondary:disabled{opacity:.55;cursor:not-allowed}
+.btn-secondary{background:var(--white);color:var(--ink);border:2.5px solid var(--ink);box-shadow:4px 4px 0 var(--orange);font-size:17px}
+.btn-secondary:hover:not(:disabled){background:var(--orange);color:var(--white);transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
+.btn-deliver{background:var(--green);color:var(--white);border:2.5px solid var(--ink);box-shadow:4px 4px 0 var(--ink);font-size:18px}
+.btn-deliver:hover:not(:disabled){background:var(--green-dark);transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
+.btn-deliver:disabled{opacity:.6;cursor:not-allowed}
+.order-actions{display:grid;grid-template-columns:1fr;gap:10px}
 .hidden{display:none !important}
 .alert{padding:14px 16px;border-radius:8px;margin-bottom:20px;font-size:14px;font-weight:700;border:2px solid var(--ink);box-shadow:4px 4px 0 rgba(20,38,30,.18)}
 .alert-error{background:#FCE4E4;color:var(--red-dark);border-color:var(--red-dark)}
@@ -148,11 +167,29 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
         <div class="logo-fallback-text"><span>AFRO</span><span>PIZZA</span></div>
       </div>
     </div>
-    <a href="index.html" class="nav-link">← واجهة الزبون</a>
+    <button id="lockBtn" class="nav-link hidden" type="button">🔒 قفل</button>
   </div>
 </header>
 
-<main class="container">
+<!-- شاشة القفل -->
+<section id="lockScreen" class="container lock-screen">
+  <div class="lock-card">
+    <div class="lock-icon">🔐</div>
+    <h2>دخول الكاشير</h2>
+    <p>هذه الصفحة مخصصة للعاملين فقط</p>
+    <div id="lockError" class="lock-error hidden">❌ كلمة السر غير صحيحة</div>
+    <form id="lockForm">
+      <div class="form-group" style="margin-bottom:16px;text-align:right">
+        <label for="passwordInput">كلمة السر</label>
+        <input type="password" id="passwordInput" placeholder="أدخل كلمة السر" autocomplete="off" required>
+      </div>
+      <button type="submit" class="btn btn-primary">دخول</button>
+    </form>
+  </div>
+</section>
+
+<!-- لوحة الكاشير -->
+<main id="cashierApp" class="container hidden">
   <section class="page-title">
     <h1>لوحة الكاشير</h1>
     <p>أضف الطلبات وبدّل حالتها بضغطة</p>
@@ -178,7 +215,7 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
   </div>
 
   <div class="list-header">
-    <h2>📋 الطلبات (الأحدث أولاً)</h2>
+    <h2>📋 الطلبات النشطة (الأحدث أولاً)</h2>
     <button class="refresh-btn" id="refreshBtn">🔄 تحديث</button>
   </div>
 
@@ -196,12 +233,28 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+/* ═══════════════════════════════════════════════════
+   1) إعدادات Supabase
+   ═══════════════════════════════════════════════════ */
 const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
 
+/* ═══════════════════════════════════════════════════
+   2) كلمة سر الكاشير
+   ═══════════════════════════════════════════════════ */
+const CASHIER_PASSWORD = 'AFRO2026';
+const AUTH_KEY = 'afro_cashier_auth';
+
 const STATUS_LABELS = { 'preparing': 'قيد التحضير', 'ready': 'جاهز للاستلام' };
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const lockScreen = document.getElementById('lockScreen');
+const cashierApp = document.getElementById('cashierApp');
+const lockBtn = document.getElementById('lockBtn');
+const lockForm = document.getElementById('lockForm');
+const passwordInput = document.getElementById('passwordInput');
+const lockError = document.getElementById('lockError');
 
 const form = document.getElementById('addOrderForm');
 const orderNumInput = document.getElementById('orderNumberInput');
@@ -212,6 +265,8 @@ const ordersList = document.getElementById('ordersList');
 const refreshBtn = document.getElementById('refreshBtn');
 const toastContainer = document.getElementById('toastContainer');
 
+let realtimeStarted = false;
+
 function showToast(message, type='success'){
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
@@ -220,10 +275,53 @@ function showToast(message, type='success'){
   setTimeout(()=>{ toast.style.opacity='0'; toast.style.transition='all .25s'; setTimeout(()=>toast.remove(),260); }, 2600);
 }
 
+function unlockApp(){
+  lockScreen.classList.add('hidden');
+  cashierApp.classList.remove('hidden');
+  lockBtn.classList.remove('hidden');
+  loadOrders();
+  if (!realtimeStarted){
+    realtimeStarted = true;
+    supabaseClient.channel('orders-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: TABLE_NAME }, () => loadOrders())
+      .subscribe();
+  }
+}
+
+function lockApp(){
+  sessionStorage.removeItem(AUTH_KEY);
+  location.reload();
+}
+
+if (sessionStorage.getItem(AUTH_KEY) === 'ok'){
+  unlockApp();
+}
+
+lockForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (passwordInput.value === CASHIER_PASSWORD){
+    sessionStorage.setItem(AUTH_KEY, 'ok');
+    lockError.classList.add('hidden');
+    passwordInput.value = '';
+    unlockApp();
+  } else {
+    lockError.classList.remove('hidden');
+    passwordInput.value = '';
+    passwordInput.focus();
+  }
+});
+
+lockBtn.addEventListener('click', lockApp);
+
+/* تحميل الطلبات النشطة فقط (استثناء التي تم تسليمها) */
 async function loadOrders(){
   ordersList.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>جارٍ التحميل...</p></div>`;
   try {
-    const { data, error } = await supabaseClient.from(TABLE_NAME).select('*').order('id', { ascending: false });
+    const { data, error } = await supabaseClient
+      .from(TABLE_NAME)
+      .select('*')
+      .neq('status', 'delivered')
+      .order('id', { ascending: false });
     if (error) throw error;
     renderOrders(data);
   } catch(err){
@@ -233,25 +331,46 @@ async function loadOrders(){
 
 function renderOrders(orders){
   if (!orders || orders.length === 0){
-    ordersList.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📭</div><p>لا توجد طلبات حتى الآن</p></div>`;
+    ordersList.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📭</div><p>لا توجد طلبات نشطة حالياً</p></div>`;
     return;
   }
   ordersList.innerHTML = orders.map(order => {
     const statusLabel = STATUS_LABELS[order.status] || order.status;
     const statusClass = order.status === 'ready' ? 'status-ready' : 'status-preparing';
     const cardClass = order.status === 'ready' ? 'is-ready' : 'is-preparing';
-    const btnLabel = order.status === 'ready' ? '↩ تعيين كقيد التحضير' : '✓ تعيين كجاهز';
+    const num = escapeHtml(String(order.order_number));
+
+    let actionsHtml = '';
+    if (order.status === 'ready'){
+      actionsHtml = `
+        <div class="order-actions">
+          <button class="btn btn-deliver deliver-btn" data-id="${order.id}" data-num="${num}">
+            📦 تم التسليم
+          </button>
+          <button class="btn btn-secondary toggle-btn" data-id="${order.id}" data-status="${order.status}">
+            ↩ تعيين كقيد التحضير
+          </button>
+        </div>`;
+    } else {
+      actionsHtml = `
+        <button class="btn btn-secondary toggle-btn" data-id="${order.id}" data-status="${order.status}">
+          ✓ تعيين كجاهز
+        </button>`;
+    }
+
     return `
       <div class="order-card ${cardClass}">
         <div class="order-card-header">
-          <div class="order-num">طلب #${escapeHtml(String(order.order_number))}</div>
+          <div class="order-num">طلب #${num}</div>
           <span class="status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>
         </div>
         <div class="items-box">${escapeHtml(order.items || 'لا توجد تفاصيل')}</div>
-        <button class="btn btn-secondary toggle-btn" data-id="${order.id}" data-status="${order.status}">${btnLabel}</button>
+        ${actionsHtml}
       </div>`;
   }).join('');
+
   document.querySelectorAll('.toggle-btn').forEach(b => b.addEventListener('click', () => handleToggle(b)));
+  document.querySelectorAll('.deliver-btn').forEach(b => b.addEventListener('click', () => handleDeliver(b)));
 }
 
 async function handleToggle(btn){
@@ -270,6 +389,30 @@ async function handleToggle(btn){
   }
 }
 
+async function handleDeliver(btn){
+  const id = btn.dataset.id;
+  const num = btn.dataset.num;
+  if (!confirm(`هل تأكدت من تسليم الطلب #${num}؟`)) return;
+
+  btn.disabled = true;
+  btn.textContent = 'جارٍ التسليم...';
+
+  try {
+    const { error } = await supabaseClient
+      .from(TABLE_NAME)
+      .update({ status: 'delivered' })
+      .eq('id', id);
+
+    if (error) throw error;
+    showToast('✓ تم تسليم الطلب واختفى من القائمة');
+    await loadOrders();
+  } catch(err){
+    showToast('خطأ: ' + err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '📦 تم التسليم';
+  }
+}
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const orderNumber = orderNumInput.value.trim();
@@ -277,9 +420,23 @@ form.addEventListener('submit', async (e) => {
   if (!orderNumber || !items){ showToast('يرجى ملء جميع الحقول', 'error'); return; }
   addBtn.disabled = true; addBtnText.textContent = 'جارٍ الإضافة...';
   try {
-    const { data: existing } = await supabaseClient.from(TABLE_NAME).select('id').eq('order_number', orderNumber).maybeSingle();
-    if (existing){ showToast('رقم الطلب موجود مسبقاً', 'error'); return; }
-    const { error } = await supabaseClient.from(TABLE_NAME).insert([{ order_number: orderNumber, items: items, status: 'preparing' }]);
+    // فحص التكرار فقط ضمن الطلبات النشطة (غير المسلّمة)
+    const { data: existing } = await supabaseClient
+      .from(TABLE_NAME)
+      .select('id')
+      .eq('order_number', orderNumber)
+      .neq('status', 'delivered')
+      .maybeSingle();
+
+    if (existing){
+      showToast('رقم الطلب موجود ضمن الطلبات النشطة', 'error');
+      return;
+    }
+
+    const { error } = await supabaseClient
+      .from(TABLE_NAME)
+      .insert([{ order_number: orderNumber, items: items, status: 'preparing' }]);
+
     if (error) throw error;
     showToast('✓ تم إضافة الطلب');
     form.reset();
@@ -292,10 +449,8 @@ form.addEventListener('submit', async (e) => {
 });
 
 refreshBtn.addEventListener('click', loadOrders);
-supabaseClient.channel('orders-realtime').on('postgres_changes', { event: '*', schema: 'public', table: TABLE_NAME }, () => loadOrders()).subscribe();
 
 function escapeHtml(str){const div=document.createElement('div');div.textContent=str;return div.innerHTML;}
-loadOrders();
 </script>
 </body>
 </html>
