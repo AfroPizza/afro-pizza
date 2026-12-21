@@ -52,7 +52,6 @@ header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z
 }
 .nav-link:hover{transform:translate(-2px,-2px);box-shadow:5px 5px 0 var(--green)}
 
-/* شاشة القفل */
 .lock-screen{min-height:70vh;display:flex;align-items:center;justify-content:center;padding:24px 0}
 .lock-card{
   width:100%;max-width:420px;background:var(--card);border:2.5px solid var(--ink);
@@ -65,7 +64,6 @@ header{padding:16px 0;border-bottom:3px solid var(--ink);position:sticky;top:0;z
   background:#FCE4E4;color:var(--red-dark);border:2px solid var(--red-dark);
   padding:10px;border-radius:6px;font-weight:800;margin-bottom:14px;font-size:14px;
 }
-
 .page-title{padding:38px 0 18px;text-align:center}
 .page-title h1{
   display:inline-block;font-family:'Lalezar',sans-serif;font-size:clamp(30px,6vw,46px);
@@ -137,6 +135,21 @@ textarea{resize:vertical;min-height:100px}
 }
 .toast.success{background:var(--green);color:var(--white)}
 .toast.error{background:var(--red);color:var(--white)}
+
+/* نافذة إصلاح المفتاح */
+.key-fixer{
+  position:fixed; inset:0; background:rgba(20,38,30,.75);
+  display:flex; align-items:center; justify-content:center; z-index:10000; padding:18px;
+}
+.key-fixer-card{
+  background:var(--card); border:2.5px solid var(--ink); border-radius:10px;
+  box-shadow:6px 6px 0 var(--red); padding:24px; max-width:480px; width:100%;
+}
+.key-fixer-card h3{font-family:'Lalezar',sans-serif;font-size:24px;color:var(--red);margin-bottom:10px}
+.key-fixer-card p{font-size:14px;font-weight:600;color:var(--muted);margin-bottom:14px}
+.key-fixer-card ol{font-size:13px;font-weight:600;margin-bottom:14px;padding-right:18px;color:var(--ink)}
+.key-fixer-card li{margin-bottom:4px}
+
 footer{margin-top:56px;border-top:3px solid var(--ink);background:var(--ink);color:var(--paper);padding:26px 0;text-align:center;font-size:14px;font-weight:700}
 footer .brand{font-family:'Archivo Black',sans-serif;letter-spacing:1px;color:#F4E9D8}
 footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin-top:4px}
@@ -171,7 +184,6 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
   </div>
 </header>
 
-<!-- شاشة القفل -->
 <section id="lockScreen" class="container lock-screen">
   <div class="lock-card">
     <div class="lock-icon">🔐</div>
@@ -188,7 +200,6 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
   </div>
 </section>
 
-<!-- لوحة الكاشير -->
 <main id="cashierApp" class="container hidden">
   <section class="page-title">
     <h1>لوحة الكاشير</h1>
@@ -234,17 +245,16 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ═══════════════════════════════════════════════════
-   1) إعدادات Supabase
+   الإعدادات - يمكنك لصق مفتاح anon (eyJ...) هنا مباشرة
    ═══════════════════════════════════════════════════ */
-const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
+const DEFAULT_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
+const DEFAULT_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
-
-/* ═══════════════════════════════════════════════════
-   2) كلمة سر الكاشير
-   ═══════════════════════════════════════════════════ */
 const CASHIER_PASSWORD = 'AFRO2026';
 const AUTH_KEY = 'afro_cashier_auth';
+
+let SUPABASE_URL = localStorage.getItem('afro_sb_url') || DEFAULT_URL;
+let SUPABASE_ANON_KEY = localStorage.getItem('afro_sb_key') || DEFAULT_KEY;
 
 const STATUS_LABELS = { 'preparing': 'قيد التحضير', 'ready': 'جاهز للاستلام' };
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -275,6 +285,45 @@ function showToast(message, type='success'){
   setTimeout(()=>{ toast.style.opacity='0'; toast.style.transition='all .25s'; setTimeout(()=>toast.remove(),260); }, 2600);
 }
 
+function isInvalidKeyError(err){
+  const msg = (err && (err.message || String(err))) || '';
+  return msg.includes('Invalid API key') || msg.includes('No API key') || msg.includes('401') || msg.includes('Unauthorized');
+}
+
+function showKeyFixer(){
+  if (document.getElementById('keyFixer')) return;
+  const box = document.createElement('div');
+  box.id = 'keyFixer';
+  box.className = 'key-fixer';
+  box.innerHTML = `
+    <div class="key-fixer-card">
+      <h3>⚠️ إصلاح مفتاح الاتصال</h3>
+      <p>Supabase رفضت المفتاح الحالي (<strong>Invalid API key</strong>).</p>
+      <ol>
+        <li>ادخل Supabase ← <strong>Project Settings</strong> ← <strong>API Keys</strong></li>
+        <li>انسخ مفتاح <strong>anon public</strong> الذي يبدأ بـ <code>eyJ...</code></li>
+        <li>تأكد من <strong>Integrations → Data API</strong> أن Enable Data API مفعّل ومضغوط Save</li>
+      </ol>
+      <div class="form-group">
+        <label for="fixerKey">الصق مفتاح anon هنا:</label>
+        <input type="text" id="fixerKey" placeholder="eyJhbGciOi..." autocomplete="off">
+      </div>
+      <button type="button" class="btn btn-primary" id="fixerSave">حفظ وتجربة</button>
+    </div>`;
+  document.body.appendChild(box);
+
+  document.getElementById('fixerSave').addEventListener('click', () => {
+    const val = document.getElementById('fixerKey').value.trim();
+    if (!val.startsWith('eyJ')){
+      alert('المفتاح لازم يبدأ بـ eyJ...');
+      return;
+    }
+    localStorage.setItem('afro_sb_url', DEFAULT_URL);
+    localStorage.setItem('afro_sb_key', val);
+    location.reload();
+  });
+}
+
 function unlockApp(){
   lockScreen.classList.add('hidden');
   cashierApp.classList.remove('hidden');
@@ -293,9 +342,7 @@ function lockApp(){
   location.reload();
 }
 
-if (sessionStorage.getItem(AUTH_KEY) === 'ok'){
-  unlockApp();
-}
+if (sessionStorage.getItem(AUTH_KEY) === 'ok') unlockApp();
 
 lockForm.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -313,7 +360,6 @@ lockForm.addEventListener('submit', (e) => {
 
 lockBtn.addEventListener('click', lockApp);
 
-/* تحميل الطلبات النشطة فقط (استثناء التي تم تسليمها) */
 async function loadOrders(){
   ordersList.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>جارٍ التحميل...</p></div>`;
   try {
@@ -325,6 +371,7 @@ async function loadOrders(){
     if (error) throw error;
     renderOrders(data);
   } catch(err){
+    if (isInvalidKeyError(err)) showKeyFixer();
     ordersList.innerHTML = `<div class="alert alert-error">❌ ${escapeHtml(err.message)}</div>`;
   }
 }
@@ -384,6 +431,7 @@ async function handleToggle(btn){
     showToast('✓ تم تحديث الحالة');
     await loadOrders();
   } catch(err){
+    if (isInvalidKeyError(err)) showKeyFixer();
     showToast('خطأ: ' + err.message, 'error');
     btn.disabled = false;
   }
@@ -393,20 +441,15 @@ async function handleDeliver(btn){
   const id = btn.dataset.id;
   const num = btn.dataset.num;
   if (!confirm(`هل تأكدت من تسليم الطلب #${num}؟`)) return;
-
   btn.disabled = true;
   btn.textContent = 'جارٍ التسليم...';
-
   try {
-    const { error } = await supabaseClient
-      .from(TABLE_NAME)
-      .update({ status: 'delivered' })
-      .eq('id', id);
-
+    const { error } = await supabaseClient.from(TABLE_NAME).update({ status: 'delivered' }).eq('id', id);
     if (error) throw error;
     showToast('✓ تم تسليم الطلب واختفى من القائمة');
     await loadOrders();
   } catch(err){
+    if (isInvalidKeyError(err)) showKeyFixer();
     showToast('خطأ: ' + err.message, 'error');
     btn.disabled = false;
     btn.textContent = '📦 تم التسليم';
@@ -420,13 +463,14 @@ form.addEventListener('submit', async (e) => {
   if (!orderNumber || !items){ showToast('يرجى ملء جميع الحقول', 'error'); return; }
   addBtn.disabled = true; addBtnText.textContent = 'جارٍ الإضافة...';
   try {
-    // فحص التكرار فقط ضمن الطلبات النشطة (غير المسلّمة)
-    const { data: existing } = await supabaseClient
+    const { data: existing, error: checkErr } = await supabaseClient
       .from(TABLE_NAME)
       .select('id')
       .eq('order_number', orderNumber)
       .neq('status', 'delivered')
       .maybeSingle();
+
+    if (checkErr) throw checkErr;
 
     if (existing){
       showToast('رقم الطلب موجود ضمن الطلبات النشطة', 'error');
@@ -442,6 +486,7 @@ form.addEventListener('submit', async (e) => {
     form.reset();
     await loadOrders();
   } catch(err){
+    if (isInvalidKeyError(err)) showKeyFixer();
     showToast('خطأ: ' + err.message, 'error');
   } finally {
     addBtn.disabled = false; addBtnText.textContent = 'إضافة الطلب';
