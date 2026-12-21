@@ -122,7 +122,6 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 .ready-toast small{display:block;font-weight:600;font-size:13px;opacity:.95;margin-top:4px}
 @keyframes toastDrop{from{opacity:0;transform:translateX(-50%) translateY(-18px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 
-/* نافذة إصلاح المفتاح */
 .key-fixer{
   position:fixed; inset:0; background:rgba(20,38,30,.75);
   display:flex; align-items:center; justify-content:center; z-index:10000; padding:18px;
@@ -202,13 +201,12 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ═══════════════════════════════════════════════════
-   الإعدادات - يمكنك لصق مفتاح anon (eyJ...) هنا مباشرة
+   الإعدادات - يفضل وضع مفتاح anon القديم (eyJ...) هنا
    ═══════════════════════════════════════════════════ */
 const DEFAULT_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
 const DEFAULT_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
 
-/* يقرأ المفتاح المحفوظ محلياً إن وجد */
 let SUPABASE_URL = localStorage.getItem('afro_sb_url') || DEFAULT_URL;
 let SUPABASE_ANON_KEY = localStorage.getItem('afro_sb_key') || DEFAULT_KEY;
 
@@ -218,7 +216,7 @@ const STATUS_LABELS = {
   'delivered': 'تم التسليم'
 };
 
-let supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const form = document.getElementById('trackForm');
 const input = document.getElementById('orderNumber');
@@ -227,8 +225,10 @@ const btnText = document.getElementById('trackBtnText');
 const resultContainer = document.getElementById('resultContainer');
 
 let trackedOrderNumber = null;
-let lastNotifiedOrderId = null;
+let trackedOrderData = null;
+let notifiedReadyForId = null;
 let realtimeChannel = null;
+let pollingTimer = null;
 
 function isInvalidKeyError(err){
   const msg = (err && (err.message || err.error_description || String(err))) || '';
@@ -247,7 +247,7 @@ function showKeyFixer(){
       <ol>
         <li>ادخل Supabase ← <strong>Project Settings</strong> ← <strong>API Keys</strong></li>
         <li>انسخ مفتاح <strong>anon public</strong> الذي يبدأ بـ <code>eyJ...</code></li>
-        <li>تأكد أيضاً من <strong>Integrations → Data API</strong> أن Enable Data API مفعّل ومضغوط Save</li>
+        <li>تأكد من <strong>Integrations → Data API</strong> أن Enable Data API مفعّل ومضغوط Save</li>
       </ol>
       <div class="form-group">
         <label for="fixerKey">الصق مفتاح anon هنا:</label>
@@ -269,28 +269,56 @@ function showKeyFixer(){
   });
 }
 
+/* تحديث الواجهة والإشعار عند وصول تحديث للطلب */
+function applyOrderUpdate(data, fromRealtime = false){
+  trackedOrderData = data;
+  renderOrderResult(data);
+
+  if (data.status === 'ready' && notifiedReadyForId !== data.id){
+    notifiedReadyForId = data.id;
+    showReadyToast(data);
+    playReadySound();
+  }
+}
+
+/* جلب أحدث حالة للطلب المتابع (للـ polling والرجوع للصفحة) */
+async function refreshTrackedOrder(){
+  if (!trackedOrderNumber) return;
+  try {
+    const { data, error } = await supabaseClient
+      .from(TABLE_NAME)
+      .select('*')
+      .eq('order_number', trackedOrderNumber)
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      if (isInvalidKeyError(error)) showKeyFixer();
+      return;
+    }
+    if (data) applyOrderUpdate(data);
+  } catch(e){}
+}
+
 function setupRealtime(){
   if (realtimeChannel) return;
   realtimeChannel = supabaseClient
     .channel('customer-orders-realtime')
     .on(
       'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: TABLE_NAME },
+      { event: '*', schema: 'public', table: TABLE_NAME },
       (payload) => {
         const updated = payload.new;
-        if (!trackedOrderNumber) return;
-        if (String(updated.order_number) !== String(trackedOrderNumber)) return;
-
-        renderOrderResult(updated);
-
-        if (updated.status === 'ready' && lastNotifiedOrderId !== updated.id){
-          lastNotifiedOrderId = updated.id;
-          showReadyToast(updated);
-          playReadySound();
+        if (!updated || !trackedOrderNumber) return;
+        if (String(updated.order_number) === String(trackedOrderNumber)){
+          applyOrderUpdate(updated, true);
         }
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      console.log('Realtime status:', status);
+    });
 }
 
 form.addEventListener('submit', async (e) => {
@@ -299,6 +327,7 @@ form.addEventListener('submit', async (e) => {
   if (!orderNumber) return;
 
   trackedOrderNumber = orderNumber;
+  notifiedReadyForId = null;
   btn.disabled = true;
   btnText.textContent = 'جارٍ البحث...';
   resultContainer.innerHTML = '';
@@ -315,14 +344,15 @@ form.addEventListener('submit', async (e) => {
     if (error) throw error;
 
     if (!data){
+      trackedOrderData = null;
       resultContainer.innerHTML = `<div class="result-card"><div class="empty-state"><div class="empty-state-icon">🍕</div><p>لم يتم العثور على طلب برقم <strong>${escapeHtml(orderNumber)}</strong></p></div></div>`;
     } else {
-      renderOrderResult(data);
+      // إذا الطلب جاهز أصلاً عند البحث اليدوي، لا نكرر الصوت
+      if (data.status === 'ready') notifiedReadyForId = data.id;
+      applyOrderUpdate(data);
     }
   } catch(err){
-    if (isInvalidKeyError(err)){
-      showKeyFixer();
-    }
+    if (isInvalidKeyError(err)) showKeyFixer();
     resultContainer.innerHTML = `<div class="result-card"><div class="alert alert-error">❌ ${escapeHtml(err.message || 'خطأ في الاتصال')}</div></div>`;
   } finally {
     btn.disabled = false;
@@ -385,12 +415,28 @@ function playReadySound(){
 
 function escapeHtml(str){const div=document.createElement('div');div.textContent=str;return div.innerHTML;}
 
-/* تحقق أولي من الاتصال */
+/* عند الرجوع للصفحة من الخلفية على الموبايل */
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshTrackedOrder();
+});
+window.addEventListener('focus', () => {
+  refreshTrackedOrder();
+});
+
+/* فحص احتياطي كل 4 ثوانٍ طالما في طلب متابع */
+pollingTimer = setInterval(() => {
+  if (trackedOrderNumber) refreshTrackedOrder();
+}, 4000);
+
+/* تشغيل Realtime والتحقق من الاتصال */
 (async () => {
   try {
     const { error } = await supabaseClient.from(TABLE_NAME).select('id').limit(1);
-    if (error && isInvalidKeyError(error)) showKeyFixer();
-    else setupRealtime();
+    if (error && isInvalidKeyError(error)) {
+      showKeyFixer();
+    } else {
+      setupRealtime();
+    }
   } catch(e){
     if (isInvalidKeyError(e)) showKeyFixer();
   }
