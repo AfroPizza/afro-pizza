@@ -110,17 +110,38 @@ input:focus{outline:none;border-color:var(--red);box-shadow:3px 3px 0 rgba(201,3
 .empty-state{text-align:center;padding:44px 18px;color:var(--muted)}
 .empty-state-icon{font-size:44px;margin-bottom:10px}
 .empty-state strong{color:var(--red)}
-.ready-toast{
-  position:fixed; top:18px; left:50%; transform:translateX(-50%);
-  background:var(--green); color:var(--white);
-  padding:16px 22px; border-radius:10px;
-  border:2.5px solid var(--ink); box-shadow:5px 5px 0 var(--ink);
-  font-family:'Cairo',sans-serif; font-weight:800; font-size:16px;
-  z-index:9999; text-align:center; width:max-content; max-width:92vw;
-  animation:toastDrop .3s ease;
+
+/* تنبيه الطلب الجاهز الكبير */
+.ready-overlay{
+  position:fixed; inset:0; background:rgba(20,38,30,.75);
+  display:flex; align-items:center; justify-content:center;
+  padding:18px; z-index:9999;
 }
-.ready-toast small{display:block;font-weight:600;font-size:13px;opacity:.95;margin-top:4px}
-@keyframes toastDrop{from{opacity:0;transform:translateX(-50%) translateY(-18px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+.ready-card{
+  background:var(--card); border:3px solid var(--ink); border-radius:12px;
+  box-shadow:8px 8px 0 var(--green); padding:26px 22px; text-align:center;
+  width:100%; max-width:420px; animation:shakeIn .4s ease;
+}
+@keyframes shakeIn{
+  0%,100%{transform:translateX(0)}
+  20%{transform:translateX(-8px)}
+  40%{transform:translateX(8px)}
+  60%{transform:translateX(-5px)}
+  80%{transform:translateX(5px)}
+}
+.ready-card .icon{font-size:54px;margin-bottom:8px;display:block}
+.ready-card h2{
+  font-family:'Lalezar',sans-serif; font-size:30px; color:var(--green-dark);
+  margin-bottom:8px;
+}
+.ready-card p{font-size:16px;font-weight:700;margin-bottom:18px;color:var(--ink)}
+.ready-card .btn{background:var(--green);color:var(--white);box-shadow:4px 4px 0 var(--ink)}
+.ready-card .btn:hover{background:var(--green-dark)}
+
+.hint{
+  margin-top:12px; font-size:13px; color:var(--muted); font-weight:600; text-align:center;
+}
+
 footer{margin-top:56px;border-top:3px solid var(--ink);background:var(--ink);color:var(--paper);padding:26px 0;text-align:center;font-size:14px;font-weight:700}
 footer .brand{font-family:'Archivo Black',sans-serif;letter-spacing:1px;color:#F4E9D8}
 footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin-top:4px}
@@ -171,6 +192,7 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
       <button type="submit" class="btn btn-primary" id="trackBtn">
         <span id="trackBtnText">تتبع الطلب</span>
       </button>
+      <div class="hint">💡 اترك الصفحة مفتوحة ليصلك التنبيه فور جاهزية طلبك</div>
     </form>
   </div>
 
@@ -186,14 +208,11 @@ footer .tag{font-family:'Lalezar',sans-serif;color:#FF6B6B;font-size:16px;margin
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-/* ═══════════════════════════════════════════════════
-   1) إعدادات Supabase
-   ═══════════════════════════════════════════════════ */
 const SUPABASE_URL = 'https://fskbonnonncgtknqgcsw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_XddcBcQCAEB6KPXliGJG9Q_Lt5WDwMO';
 const TABLE_NAME = 'orders';
 
-/* تنظيف أي مفاتيح قديمة مخزنة سابقاً في المتصفح لمنع خطأ Invalid API key */
+/* مسح المفاتيح القديمة المخزنة سابقاً */
 try {
   localStorage.removeItem('afro_sb_key');
   localStorage.removeItem('afro_sb_url');
@@ -216,12 +235,110 @@ const resultContainer = document.getElementById('resultContainer');
 let trackedOrderNumber = null;
 let notifiedReadyForId = null;
 let audioCtx = null;
+let alarmInterval = null;
+let titleInterval = null;
+const originalTitle = document.title;
 
+/* فتح الصوت عند أول تفاعل (ضروري على الموبايل) */
 function unlockAudio(){
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
+    // تشغيل صامت لفتح الصوت
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0.0001;
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.02);
   } catch(e){}
+}
+
+document.addEventListener('pointerdown', unlockAudio, { once: false });
+document.addEventListener('touchstart', unlockAudio, { once: false });
+
+function playChime(){
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const beep = (freq, start, duration) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      gain.gain.setValueAtTime(0.001, audioCtx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.35, audioCtx.currentTime + start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + start + duration);
+      osc.start(audioCtx.currentTime + start);
+      osc.stop(audioCtx.currentTime + start + duration + 0.02);
+    };
+    beep(880, 0, 0.2);
+    beep(1175, 0.25, 0.2);
+    beep(1568, 0.5, 0.35);
+  } catch(e){}
+}
+
+function vibratePattern(){
+  try {
+    if (navigator.vibrate) {
+      navigator.vibrate([500, 200, 500, 200, 800]);
+    }
+  } catch(e){}
+}
+
+function startReadyAlarm(order){
+  // صوت + اهتزاز فوري
+  playChime();
+  vibratePattern();
+
+  // تكرار التنبيه كل 2.8 ثانية لحد ما يضغط الزبون "حسناً"
+  if (alarmInterval) clearInterval(alarmInterval);
+  let count = 0;
+  alarmInterval = setInterval(() => {
+    count++;
+    if (count > 15) { stopReadyAlarm(); return; } // يوقف تلقائياً بعد ~40 ثانية لو محد رد
+    playChime();
+    vibratePattern();
+  }, 2800);
+
+  // عنوان التبويب يتغير ويلمع
+  if (titleInterval) clearInterval(titleInterval);
+  let blink = false;
+  titleInterval = setInterval(() => {
+    blink = !blink;
+    document.title = blink ? '🔔 طلبك جاهز للاستلام!' : '✅ AFRO PIZZA';
+  }, 900);
+
+  // إظهار شاشة التنبيه
+  let overlay = document.getElementById('readyOverlay');
+  if (overlay) overlay.remove();
+
+  overlay = document.createElement('div');
+  overlay.id = 'readyOverlay';
+  overlay.className = 'ready-overlay';
+  overlay.innerHTML = `
+    <div class="ready-card">
+      <span class="icon">✅</span>
+      <h2>طلبك جاهز للاستلام!</h2>
+      <p>رقم الطلب: <strong>#${escapeHtml(String(order.order_number))}</strong><br>يرجى التوجه إلى الكاشير 🍕</p>
+      <button type="button" class="btn" id="stopAlarmBtn">حسناً، فهمت</button>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  document.getElementById('stopAlarmBtn').addEventListener('click', () => {
+    stopReadyAlarm();
+    overlay.remove();
+  });
+}
+
+function stopReadyAlarm(){
+  if (alarmInterval){ clearInterval(alarmInterval); alarmInterval = null; }
+  if (titleInterval){ clearInterval(titleInterval); titleInterval = null; }
+  document.title = originalTitle;
+  try { if (navigator.vibrate) navigator.vibrate(0); } catch(e){}
 }
 
 function applyOrderUpdate(data){
@@ -229,8 +346,7 @@ function applyOrderUpdate(data){
 
   if (data.status === 'ready' && notifiedReadyForId !== data.id){
     notifiedReadyForId = data.id;
-    showReadyToast(data);
-    playReadySound();
+    startReadyAlarm(data);
   }
 }
 
@@ -257,6 +373,7 @@ form.addEventListener('submit', async (e) => {
   const orderNumber = input.value.trim();
   if (!orderNumber) return;
 
+  stopReadyAlarm();
   trackedOrderNumber = orderNumber;
   notifiedReadyForId = null;
   btn.disabled = true;
@@ -305,44 +422,6 @@ function renderOrderResult(data){
     </div>`;
 }
 
-function showReadyToast(order){
-  const toast = document.createElement('div');
-  toast.className = 'ready-toast';
-  toast.innerHTML = `
-    ✅ طلبك #${escapeHtml(String(order.order_number))} جاهز للاستلام!
-    <small>يرجى التوجه إلى الكاشير</small>
-  `;
-  document.body.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity .4s';
-    setTimeout(() => toast.remove(), 400);
-  }, 7000);
-}
-
-function playReadySound(){
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-
-    const beep = (freq, start, duration) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      gain.gain.setValueAtTime(0.001, audioCtx.currentTime + start);
-      gain.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + start + duration);
-      osc.start(audioCtx.currentTime + start);
-      osc.stop(audioCtx.currentTime + start + duration + 0.02);
-    };
-    beep(880, 0, 0.18);
-    beep(1175, 0.22, 0.25);
-  } catch(e){}
-}
-
 function escapeHtml(str){const div=document.createElement('div');div.textContent=str;return div.innerHTML;}
 
 /* Realtime */
@@ -361,7 +440,7 @@ supabaseClient
   )
   .subscribe();
 
-/* تحديث فوري لما ترجع للصفحة على الموبايل */
+/* عند الرجوع للصفحة من الخلفية */
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refreshTrackedOrder();
 });
